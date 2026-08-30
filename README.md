@@ -97,13 +97,31 @@ The app remains fully usable when analytics is disabled or unconfigured.
 npm run typecheck
 npm run lint
 npm test -- --runInBand
-npm run test:ci
+npm run test:ci        # with coverage, single worker (CI-safe)
 ```
 
-The baseline suite covers CMS contracts, cache behavior, alert frequency,
-rendered blocks, form requests, validation, accessibility, and external
-navigation. React Native Testing Library is available for additional
-component and integration tests.
+`npm run test:ci` writes coverage to `coverage/` (HTML at
+`coverage/lcov-report/index.html`) and Jest's own console summary is the
+machine-readable-enough signal for CI (non-zero exit on any failure); add
+`--json --outputFile=jest-results.json` to either command for a fully
+machine-readable report file.
+
+The **baseline** suite (present before this assessment; unmodified) covers
+CMS contracts, cache behavior, alert frequency, rendered blocks, form
+requests, validation, accessibility, and external navigation:
+`ContentAPI`, `ContentCache`, `ContentAlertFrequency`, `BlockRenderer`,
+`ContentAlerts`, `OperationalGate`, `FormsAPI`, `UserFacingStates`.
+
+The **candidate-added** suite targets the high-risk boundaries the baseline
+did not cover -- see "Component and integration test inventory" below for
+what each file proves and why.
+
+Tests run with `--runInBand` (single worker) because this is what the
+baseline `test`/`test:ci` scripts already use; the suite has no shared
+mutable state between files (each mocks its own dependencies), so it is also
+safe to parallelize -- `npx jest --maxWorkers=4` passes identically -- the
+single worker is kept only for parity with the documented baseline command
+and CI log readability, not because parallel execution is unsafe here.
 
 ## Deep links
 
@@ -124,6 +142,187 @@ Successful CMS responses are cached with their next scheduled visibility
 transition. If a request fails, valid cached content is returned and marked as
 offline. Expired or malformed entries are discarded. Fresh network content is
 still rendered if the device cannot write to local storage.
+
+## Quality strategy: risk model (Part 1)
+
+Highest-risk areas for this app, and the layer chosen to cover each. "Layer"
+follows the assessment's taxonomy: API (see the separate
+`casa-maiz-qa-automation` repository), RN component/integration (this
+repository's `__tests__/`), mobile E2E (this repository's `.maestro/`), or
+Playwright browser E2E (`casa-maiz-qa-automation`).
+
+| Risk | Layer | Why |
+| --- | --- | --- |
+| Bootstrap lifecycle: initial load, foreground re-fetch, and a failed refresh silently losing previously-loaded content | Component/integration (`AppContentContext.test.tsx`) | Pure state-machine behavior around one hook; no rendering or device needed, and real timers/AppState events must be controlled deterministically -- exactly what RNTL + mocked `AppState.addEventListener` is for |
+| A CMS block registry crashing the whole page on an unknown block type, a block with missing optional fields, or an empty array | Component/integration (`BlockRenderer.test.tsx` baseline, `CMSPageScreen.test.tsx` added) | Forward-compatibility is a rendering concern (does the tree still mount?), cheapest and fastest to prove without a device |
+| A CMS-provided destination silently failing to navigate, or navigating to the wrong place | Component/integration (`ContentLinks.test.ts`, `CMSPageScreen.test.tsx`) | The routing/scheme-detection logic is pure and the navigation wiring is mockable; no benefit to a real device for this |
+| CMS media resolution (absolute vs. relative URL) and a broken image degrading to an accessible placeholder instead of a broken-image icon | Component/integration (`RemoteImage.test.tsx`) | The transform is pure logic, and the failure path (`onError`) is trivially simulated in RNTL without a real network |
+| Update policy diverging by platform (`iosStoreUrl` vs `androidStoreUrl`) | Component/integration (`PlatformBehavior.test.tsx`), parametrized, not duplicated | `Platform.OS` is fully controllable in RNTL; no device-specific behavior is actually being tested, only the app's own branching logic |
+| A CMS-driven journey (Home -> Menu) actually working end to end, including real navigation container wiring, native tab bar, and Metro/native bundle integration | Mobile E2E (`.maestro/flows/01-home-to-menu.yaml`) | Only a real app process on a real (emulated) OS proves the whole stack -- JS bundle, native navigation, native tab bar -- works together |
+| A bootstrap-driven operational state (maintenance/notice/update) actually blocking or bannering the real rendered app | Mobile E2E (`.maestro/flows/02-operational-notice.yaml`) | Same reasoning: `OperationalGate` is unit/integration-tested already (`OperationalGate.test.tsx`), but only an E2E run proves it is actually wired into the real navigation tree the user sees |
+| Offline first-launch (no cache) failing unsafely, or not recovering once connectivity returns | Mobile E2E (`.maestro/flows/03-offline-launch-recovery.yaml`) | Requires a real network condition change (airplane mode) and a real cold app process; `ContentAPI.test.ts` already proves the *cache fallback* logic in isolation, this proves the *device-level* failure/recovery path |
+| Screen-reader-relevant props (accessible name, role, live region, modal containment) on the two components most likely to be encountered by assistive technology | Component/integration, accessibility-focused (`Accessibility.test.tsx`) | RNTL can assert the exact props handed to the platform accessibility APIs; it cannot prove VoiceOver/TalkBack behavior on a real device -- see "Accessibility automation" below |
+| Versioned content-contract compatibility, targeting parameter validation, `nextChangeAt` cache-boundary format, error/media contract shape | API (separate repository) | Contract concerns belong at the API boundary -- see that repository's README for the full mapping |
+
+Risks intentionally left untested here (and why) are listed under "Known
+gaps and remaining risk" below.
+
+## Component and integration test inventory
+
+| File | Status | Covers |
+| --- | --- | --- |
+| `ContentAPI.test.ts`, `ContentCache.test.ts`, `ContentAlertFrequency.test.ts`, `FormsAPI.test.ts` | Baseline | CMS request/cache/frequency/form logic |
+| `BlockRenderer.test.tsx` | Baseline | Every known block type renders; unknown block types are ignored |
+| `ContentAlerts.test.tsx` | Baseline | Alert priority/placement selection, scroll-triggered alerts |
+| `OperationalGate.test.tsx` | Baseline | Maintenance mode, required-update modal |
+| `UserFacingStates.test.tsx` | Baseline | Loading/error/retry states, external reservation link, form validation |
+| `AppContentContext.test.tsx` | **Added** | Bootstrap controller: initial load, foreground re-fetch via `AppState`, stale-on-failed-refresh, misuse guard |
+| `ContentLinks.test.ts` | **Added** | CMS destination resolver: internal routing, external schemes, unsupported/empty destinations, page/post reference resolution |
+| `RemoteImage.test.tsx` | **Added** | Media URL resolver (absolute/relative), placeholder fallback on load failure, accessible vs. decorative rendering |
+| `CMSPageScreen.test.tsx` | **Added** | Page composition + navigation integration: dynamic block order, forward-compatible mixed layouts, CMS-driven in-app navigation, external-fallback navigation, offline banner |
+| `PlatformBehavior.test.tsx` | **Added** | `Platform.OS`-dependent app-store URL selection, parametrized over ios/android |
+| `Accessibility.test.tsx` | **Added** | Two accessibility-focused assertions: alert accessible name/role/modal-containment, image alt-text/placeholder accessibility |
+
+No baseline test was modified; the changes in this PR are additive test
+files plus the Maestro E2E suite under `.maestro/`. No production source
+file was changed.
+
+## Mobile end-to-end testing (Maestro)
+
+[Maestro](https://maestro.mobile.dev) was chosen over Detox/Appium: it needs
+no native test-runner code compiled into the app (Detox) and no
+WebDriver/Appium server setup, which keeps the E2E layer's own footprint
+small and its YAML flows readable as executable specifications -- while
+still driving the real, compiled app on a real (emulated) OS, not a
+record-and-playback recording. Flows use only accessibility identifiers
+already present in the app's testID props (`cms-page-home`, `tab-menu`,
+`screen-error`, `retry-button`, `operational-notice`, ...); nothing in
+`.maestro/` couples to database IDs or exact editorial copy.
+
+### Install
+
+```bash
+curl -fsSL "https://get.maestro.mobile.dev" | bash   # macOS/Linux
+# Windows: scoop install maestro   (requires a JDK on PATH, e.g. `scoop install temurin17-jdk`)
+```
+
+Maestro drives a real device/emulator via ADB (Android) or the simulator
+toolchain (iOS); it does not run app builds itself.
+
+### Run (Android -- the executable target for this submission)
+
+```bash
+# 1. Boot an emulator (API 34+ recommended) and confirm it is visible:
+adb devices
+
+# 2. Build and install a debug build onto it:
+npm run android
+# (equivalent to: cd android && ./gradlew app:installDebug, then launches it)
+
+# 3. Run the flows:
+maestro test .maestro/flows --format junit --output .maestro/report.xml
+```
+
+`--format junit` produces a machine-readable JUnit XML report at
+`.maestro/report.xml` (gitignored); Maestro also writes a full command log,
+and a screenshot plus a screen recording for every flow (not only on
+failure) under `~/.maestro/tests/<timestamp>/` by default, or under
+`--test-output-dir <path>` if set explicitly. `maestro test` exits non-zero
+if any flow fails.
+
+Each flow starts with `launchApp: {clearState: true}` so flows do not depend
+on the device's state from a previous run or from each other -- run
+individually or as a full directory in any order.
+
+### iOS -- credible second-platform strategy
+
+This assessment's exercise machine (Windows) cannot run a real iOS
+simulator (Xcode-only), so no iOS flow was executed here. On macOS, the same
+three YAML flows run unmodified against iOS, because:
+
+- every assertion targets a `testID`, and React Native maps `testID` to the
+  platform-native accessibility identifier on both iOS (`accessibilityIdentifier`)
+  and Android (`resource-id`/content-description) via the same prop -- no
+  flow needed platform-specific selectors;
+- `setAirplaneMode` is a Maestro command supported on iOS simulators as well
+  as Android emulators;
+- the only per-platform difference already covered by this submission
+  (`iosStoreUrl` vs `androidStoreUrl`) is exercised at the component level
+  (`PlatformBehavior.test.tsx`), not the E2E level, precisely so it does not
+  need to be duplicated per platform in Maestro.
+
+To execute on macOS:
+
+```bash
+bundle install && cd ios && bundle exec pod install && cd ..
+npm run ios                       # builds and boots the iOS Simulator target
+maestro test .maestro/flows --format junit --output .maestro/report.xml
+```
+
+## Accessibility automation: what it proves and what it does not
+
+`Accessibility.test.tsx` (RNTL) and the Maestro flows together prove:
+
+- the correct `accessibilityLabel`/`accessibilityRole`/`accessibilityState`
+  props reach the native view for alerts, dismiss controls, and CMS media;
+- `accessibilityViewIsModal` is set on the alert modal, and
+  `accessibilityRole="alert"` is set on non-dismissible top-bar alerts
+  (screen-reader status announcement without requiring focus);
+- CMS media without `alt` text renders as an inaccessible (not
+  mis-announced) decorative element, never an unlabeled interactive one;
+- the three Maestro flows reach and interact with real elements using only
+  their accessibility identifiers, which is a (weak) proxy for "a
+  switch-control/screen-reader user could target this element."
+
+What none of this proves, and what would need on-device manual or
+specialized-tool verification instead:
+
+- that VoiceOver/TalkBack actually **announces** these props correctly (OS-
+  and version-specific behavior, not observable from RNTL's host-node tree
+  or from Maestro's element tree);
+- that focus visibly **moves** to the alert modal on presentation (RNTL/JS
+  environment has no real focus manager to observe);
+- Dynamic Type / font-scaling resilience at the OS level (no OS-level text
+  scale exists in the RNTL/JS test environment to drive);
+- touch-target minimum size in physical units (RNTL reports layout in
+  React Native's logical units, not measured on-device rendering).
+
+## Known gaps and remaining risk
+
+- **`ContentAlerts` action buttons have no per-action `testID`** (only the
+  alert container and its dismiss control do). This is why the mobile E2E
+  "Privacy or operational-state journey" (`02-operational-notice.yaml`)
+  asserts the operational notice banner rather than tapping through an
+  alert's own CTA to reach the Privacy screen -- doing so would require
+  matching on editorial copy, which is exactly the kind of brittle,
+  content-coupled assertion this suite avoids. Adding stable per-action
+  `testID`s to `ContentAlerts` would remove this gap; left as a
+  recommendation rather than a change, since it was not otherwise needed by
+  this suite (see "Do not weaken an assertion" / minimal-change guidance).
+- **No physical-device or manual accessibility pass** (VoiceOver/TalkBack) --
+  see "Accessibility automation" above.
+- **No visual/contrast regression check on mobile.** A real, reproducible
+  WCAG AA contrast defect was found on the *web* consumer during this
+  assessment (see `casa-maiz-qa-automation/DEFECT_REPORT.md`) using the same
+  `tomato`/`white`/`blueSoft` brand tokens defined in
+  `src/theme/tokens.ts` here. Whether the same low-contrast pairing is
+  visible on-device in this app was not independently measured -- RNTL
+  cannot compute rendered color contrast -- and is flagged as a follow-up
+  risk, not a confirmed mobile defect.
+- **iOS was not executed** on this exercise machine (see "iOS -- credible
+  second-platform strategy" above).
+
+## AI tool use
+
+Built with Claude Code (Claude Sonnet 5) as a pair-programming/code-agent
+tool. It read the existing baseline tests and source to match this
+repository's conventions before writing anything, wrote the added test files
+and Maestro flows in this PR, set up and drove a local Android SDK,
+emulator, and debug build on the exercise machine to actually execute the
+Jest suite and the Maestro flows rather than only authoring them, and
+iterated on real failures (for example, a mock wiring bug in
+`CMSPageScreen.test.tsx` caught by an actual failing run, not just review).
+All output was reviewed, run locally, and is defended by the candidate.
 
 ## Troubleshooting
 

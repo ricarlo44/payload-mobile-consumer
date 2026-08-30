@@ -1,0 +1,26 @@
+appId: com.mobilerestaurant
+---
+# Bootstrap-driven operational-state journey (Part 4.2).
+#
+# Reaching Privacy requires tapping a CMS alert action, and those actions
+# have no stable per-item identifier today (only the alert container and its
+# dismiss control do -- see the mobile README's "Known gaps" section), so
+# tapping one by its editorial label would be exactly the kind of
+# content-coupled assertion this suite avoids. The operational notice banner
+# is chosen instead: it is a single boolean condition on the bootstrap
+# contract (`operationalControls.mode === "notice"`), asserted by testID
+# only, with no dependency on banner copy or any document ID.
+#
+# This flow is coupled to the CMS's current operational state, by design
+# (Part 4.2 asks for "the path with the highest stable value in the supplied
+# build"). If the CMS is ever moved out of "notice" mode, retarget this
+# assertion to whichever operational state is active then -- maintenance
+# (`maintenance-screen`) or a recommended/required update
+# (`app-update-modal`) use the same testID pattern.
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "cms-page-home"
+    timeout: 15000
+- assertVisible:
+    id: "operational-notice"

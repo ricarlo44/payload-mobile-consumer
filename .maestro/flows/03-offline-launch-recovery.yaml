@@ -1,0 +1,24 @@
+appId: com.mobilerestaurant
+---
+# Deterministic failure / degradation scenario (Part 4.3): offline launch
+# with no valid cache, then recovery once connectivity returns.
+#
+# This is deliberately independent of any CMS content: airplane mode is
+# device-level and reproduces "no bootstrap has ever been cached" (a clean
+# install's first launch with no network) regardless of what the CMS is
+# currently serving, so this flow keeps passing even while journeys 1 and 2
+# are content-coupled.
+- setAirplaneMode: true
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "screen-error"
+    timeout: 15000
+- assertVisible:
+    id: "retry-button"
+- setAirplaneMode: false
+- tapOn:
+    id: "retry-button"
+- assertVisible:
+    id: "cms-page-home"
+    timeout: 15000
