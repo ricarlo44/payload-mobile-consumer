@@ -10,13 +10,11 @@ appId: com.mobilerestaurant
     clearState: true
 - assertVisible:
     id: "cms-page-home"
-    timeout: 15000
 - assertVisible:
     id: "cms-page-home-list"
 - tapOn:
     id: "tab-menu"
 - assertVisible:
     id: "cms-page-menu"
-    timeout: 15000
 - assertVisible:
     id: "cms-page-menu-list"
