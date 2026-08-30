@@ -1,7 +1,6 @@
 import {render, screen} from '@testing-library/react-native';
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import {Text} from 'react-native';
 
 import {ContentAlerts} from '../src/components/ContentAlerts';
 import {RemoteImage} from '../src/components/RemoteImage';
