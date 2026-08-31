@@ -98,13 +98,17 @@ npm run typecheck
 npm run lint
 npm test -- --runInBand
 npm run test:ci        # with coverage, single worker (CI-safe)
+npm run test:report    # test:ci, plus a machine-readable JSON results file
 ```
 
 `npm run test:ci` writes coverage to `coverage/` (HTML at
-`coverage/lcov-report/index.html`) and Jest's own console summary is the
-machine-readable-enough signal for CI (non-zero exit on any failure); add
-`--json --outputFile=jest-results.json` to either command for a fully
-machine-readable report file.
+`coverage/lcov-report/index.html`, plus machine-readable
+`coverage/coverage-final.json` and `coverage/lcov.info`).
+`npm run test:report` additionally writes a full machine-readable test
+**results** file (pass/fail per test, not just coverage) to
+`test-results/jest-results.json`, using Jest's own `--json --outputFile`
+flag -- no extra reporter dependency needed. Both commands exit non-zero if
+any test fails.
 
 The **baseline** suite (present before this assessment; unmodified) covers
 CMS contracts, cache behavior, alert frequency, rendered blocks, form
@@ -166,6 +170,58 @@ Playwright browser E2E (`casa-maiz-qa-automation`).
 
 Risks intentionally left untested here (and why) are listed under "Known
 gaps and remaining risk" below.
+
+## Data strategy
+
+No test in this repository depends on the CMS's current editorial content
+staying the same, and none of it comes from a shared fixtures file that
+would drift out of sync with the components it exercises:
+
+- **Component/integration tests build their own data inline**, next to the
+  test that uses it, via small typed builder functions defined at the top
+  of each file (`page(layout)`, `alert(overrides)`, `bootstrap(flags)` in
+  `AppContentContext.test.tsx`, `PlatformBehavior.test.tsx`,
+  `Accessibility.test.tsx`) or plain object literals matching the app's own
+  `src/types/content.ts` types. A builder takes only the fields the test
+  cares about and fills the rest with a minimal valid default -- this is
+  what makes it possible to write a "missing optional field" or "empty
+  array" test in one line instead of hand-writing a full CMS payload.
+- **Nothing is read from the live network in this repository.** `fetch`,
+  `AsyncStorage`, `AppState`, `Platform.OS`, and React Navigation are all
+  mocked at the module boundary (see `test/setup.js` for the defaults every
+  test starts from), so a test's outcome is determined entirely by the data
+  it constructs, never by what the shared CMS happens to be serving that
+  day. Validating what the *live* CMS actually returns is the separate
+  `casa-maiz-qa-automation` repository's job, not this one's.
+- **Maestro flows** use the same principle at the E2E layer: assertions
+  target `testID`s derived from the content *contract* (a page slug, a
+  feature-flag name) rather than specific promotion titles, alert copy, or
+  database IDs, so a flow keeps passing across ordinary CMS content edits.
+
+## Test architecture
+
+Three layers, each owning what only it can prove:
+
+- **Component/integration** (`__tests__/`, Jest + React Native Testing
+  Library): pure logic and React state machines that don't need a real
+  device -- CMS block rendering and forward compatibility, the bootstrap
+  controller's lifecycle, the link/destination resolver, the media
+  resolver, navigation *wiring*, platform branching. Everything here is
+  mocked at the module boundary (network, storage, `AppState`, navigation,
+  `Platform.OS`), so it is fast and fully deterministic.
+- **Mobile E2E** (`.maestro/flows/`, Maestro against a real emulator): the
+  only layer that proves the whole stack integrates -- native tab bar, the
+  real navigation container, the actual JS bundle running on a real OS
+  process. Reserved for three high-value journeys, not exhaustive coverage,
+  because it is the slowest and most environment-sensitive layer.
+- **Live API contract** (out of this repository, in the sibling
+  `casa-maiz-qa-automation` repository): the CMS's own contract shape,
+  versioning, and targeting behavior is validated once, there, rather than
+  re-validated per client -- see that repository's README and "How
+  required checks are divided" for the exact boundary.
+
+See the risk model above for which specific risk maps to which layer, and
+why.
 
 ## Component and integration test inventory
 
@@ -303,6 +359,31 @@ specialized-tool verification instead:
   scale exists in the RNTL/JS test environment to drive);
 - touch-target minimum size in physical units (RNTL reports layout in
   React Native's logical units, not measured on-device rendering).
+
+## Trade-offs
+
+- **Maestro over Detox/Appium** (see "Mobile end-to-end testing" for the
+  full reasoning): no native test-runner code to compile into the app and
+  no WebDriver/Appium server to run, at the cost of a less programmable
+  flow language than Detox's JS API -- an acceptable trade for three
+  focused journeys in a 3-4 day window.
+- **Builders inline in each test file, not a shared fixtures module.** The
+  actual repeated shape (a bootstrap object, a page layout, an alert) is
+  small enough that a shared fixtures package would add indirection without
+  reducing real duplication -- see "Data strategy" above.
+- **No RN-side page-object/screen-object layer**, for the same reason the
+  sibling automation repository avoids one for Playwright: the suite is
+  small enough that `testID`-based queries directly in each test stay
+  easier to read and debug than an abstraction layer would make them.
+- **`testTimeout: 15000` in `jest.config.js`** trades a slightly slower
+  worst-case single-test timeout for eliminating an observed cold-cache
+  flake -- the only production-adjacent line changed in this PR, explained
+  inline in the config file and in the commit that introduced it.
+- **Coverage (`--coverage`) instead of a dedicated coverage-enforcement
+  tool.** A coverage percentage gate was deliberately not added -- coverage
+  here is diagnostic (which boundaries are exercised), not a merge gate;
+  enforcing a threshold was judged disproportionate to a 3-4 day window and
+  risks encouraging low-value tests written just to move the number.
 
 ## Known gaps and remaining risk
 

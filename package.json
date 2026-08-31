@@ -10,6 +10,7 @@
     "start": "react-native start",
     "test": "jest",
     "test:ci": "jest --runInBand --coverage",
+    "test:report": "node -e \"require('fs').mkdirSync('test-results',{recursive:true})\" && jest --runInBand --coverage --json --outputFile=test-results/jest-results.json",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
