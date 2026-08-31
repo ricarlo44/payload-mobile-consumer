@@ -1,0 +1,20 @@
+appId: com.mobilerestaurant
+---
+# CMS-driven Home -> Menu journey (Part 4.1).
+#
+# The app has no fixed "database ID" to assert on -- the assertions below
+# target elements whose testIDs are derived from the content *contract*
+# (the page slug, and the static tab bar structure), not from any
+# CMS document ID or editorial copy that could change between runs.
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "cms-page-home"
+- assertVisible:
+    id: "cms-page-home-list"
+- tapOn:
+    id: "tab-menu"
+- assertVisible:
+    id: "cms-page-menu"
+- assertVisible:
+    id: "cms-page-menu-list"

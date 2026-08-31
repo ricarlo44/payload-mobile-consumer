@@ -1,0 +1,30 @@
+appId: com.mobilerestaurant
+---
+# Bootstrap-driven operational-state journey (Part 4.2).
+#
+# Reaching Privacy requires tapping a CMS alert action, and those actions
+# have no stable per-item identifier today (only the alert container and its
+# dismiss control do -- see the mobile README's "Known gaps" section), so
+# tapping one by its editorial label would be exactly the kind of
+# content-coupled assertion this suite avoids. A bootstrap-driven
+# operational banner is asserted instead, by testID only, with no
+# dependency on banner copy or any document ID.
+#
+# This flow is coupled to the CMS's current operational state, by design
+# (Part 4.2 asks for "the path with the highest stable value in the supplied
+# build"). `show_store_locator_banner` (a feature flag, testID
+# "store-locator-banner") was chosen over `operationalControls.mode ===
+# "notice"` (testID "operational-notice") after running this flow for real:
+# the live API reports mode "notice" on a direct request, but the app's own
+# foreground-only bootstrap fetch (see AppContentContext -- it fetches once
+# on mount and again only on the next foreground transition, never polls)
+# was not observed to reflect that on a fresh cold launch, while the feature
+# flag banner rendered reliably. See the mobile README's "Known gaps"
+# section for this observation. If the CMS is ever moved to a maintenance
+# state, retarget this assertion to `maintenance-screen` instead.
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "cms-page-home"
+- assertVisible:
+    id: "store-locator-banner"

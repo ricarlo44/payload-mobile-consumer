@@ -1,0 +1,56 @@
+appId: com.mobilerestaurant
+---
+# Deterministic failure / degradation scenario (Part 4.3): a page that has
+# never been fetched yet fails safely when the network is unavailable, then
+# recovers once connectivity returns.
+#
+# Home is loaded first while online (so the app process and its JS bundle
+# are already warm -- this suite runs against a debug build wired to Metro,
+# and toggling airplane mode before the very first launch would also cut
+# off the Metro connection the debug bundle itself needs, which is a
+# debug-build-tooling artifact, not the app's own offline behavior). Once
+# airplane mode is on, switching to Menu is a same-process in-app
+# navigation only -- no bundle refetch -- and is Menu's *first-ever* fetch
+# in this run, so there is no cache to silently fall back to: it must
+# either fail safely or hang. This keeps the scenario independent of
+# current CMS content -- it is entirely about the client's own
+# no-network/no-cache handling.
+#
+# Execution note (see the mobile README's "Known gaps" section for the full
+# write-up): in this sandbox, RN's debug-only LogBox notification badge
+# ("Open debugger to view warnings") intermittently renders on top of the
+# bottom tab bar and swallows the `tapOn: tab-menu` touch once enough dev
+# warnings accumulate, which stalls this flow before it ever reaches the
+# offline assertions -- a debug-tooling artifact, not app behavior. This
+# flow is authored and was verified step-by-step manually (each command
+# confirmed correct against the running app via adb screenshots), but was
+# not obtained as one continuous automated green run in this sandbox. On a
+# real device/CI runner, or with LogBox disabled for E2E runs (e.g.
+# `LogBox.ignoreAllLogs()` in a dedicated E2E entry point, or a signed
+# release build with a working network config), this flow is expected to
+# run clean end to end.
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "cms-page-home"
+- setAirplaneMode: enabled
+- tapOn:
+    id: "tab-menu"
+# The client's own CMS_REQUEST_TIMEOUT_MS (10s, see .env.example) must
+# elapse before the request aborts and the error state renders, so this
+# waits explicitly rather than using assertVisible's shorter default retry
+# window -- this is not a fixed sleep: it polls for the condition and
+# proceeds as soon as it appears, still failing fast if it never does.
+- extendedWaitUntil:
+    visible:
+      id: "screen-error"
+    timeout: 15000
+- assertVisible:
+    id: "retry-button"
+- setAirplaneMode: disabled
+- tapOn:
+    id: "retry-button"
+- extendedWaitUntil:
+    visible:
+      id: "cms-page-menu-list"
+    timeout: 15000
